@@ -73,7 +73,7 @@ def test_planner_progression_from_setup_to_sso_launch_and_weather_hold():
     # Step 0: Upload software & blueprints
     d0 = plan_next_batch(_base_telemetry(setup_done=False), macro)
     assert d0.phase == "phase0_setup"
-    assert len(d0.actions) == 5 + 1 + 3  # 5 flight + 1 site + 3 blueprints
+    assert len(d0.actions) == 5 + 1 + 4  # 5 flight + 1 site + 4 blueprints
 
     # Step 1: Procure fuel, pack power sat, bind GNC
     d1 = plan_next_batch(_base_telemetry(setup_done=True), macro)

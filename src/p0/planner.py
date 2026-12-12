@@ -14,6 +14,17 @@ from p0.site_autonomy import ALL_SITE_PROGRAMS
 # Blueprints designed to fit Starter Lifter Mk-I (13.5 t cargo bay), frame_orbital (8 slots),
 # and stay Earth-buildable (vacuum_only=False: <=1 solar_power_transmitter or compute_cluster per sat).
 BLUEPRINT_SPECS: dict[str, dict[str, Any]] = {
+    "p0-hybrid-sat-v1": {
+        "frame": "frame_orbital",
+        "modules": [
+            "solar_power_transmitter",
+            "compute_cluster",
+            "solar_array",
+            "radiator",
+            "radiator",
+            "comms_relay",
+        ],
+    },
     "p0-power-sat-v2": {
         "frame": "frame_orbital",
         "modules": [
@@ -147,16 +158,14 @@ def choose_next_payload_target(
     preferred_sat_node = _pick_cleanest_leo_shell(nodes, ("sso_polar", "leo_freeflyer", "leo_return"))
     preferred_shipyard_node = _pick_cleanest_leo_shell(nodes, ("leo_freeflyer", "leo_return"))
 
-    # First 3 launches: scale beamed_energy in safest high-ROI shell
-    if deployed_power < 3 or (bp_sat < 0.65 and bp_sat < oc_sat):
-        return "p0-power-sat-v2", preferred_sat_node
-    # Bootstrap vacuum shipyard once recurring cashflow is running
+    # First 4 launches: scale dual-revenue hybrid sats (beamed_energy + orbital_compute on 1 launch!)
+    if deployed_power < 4 or (bp_sat < 0.75):
+        return "p0-hybrid-sat-v1", preferred_sat_node
+    # Bootstrap vacuum shipyard in cleanest LEO shell once recurring cashflow is running
     if not deployed_shipyard:
         return "p0-shipyard-boot-v1", preferred_shipyard_node
-    # Diversify into orbital_compute or more beamed_energy based on saturation
-    if oc_sat < bp_sat:
-        return "p0-compute-sat-v1", preferred_sat_node
-    return "p0-power-sat-v2", preferred_sat_node
+    # Continue scaling hybrid sats (both beamed_energy + orbital_compute)
+    return "p0-hybrid-sat-v1", preferred_sat_node
 
 
 def plan_next_batch(
