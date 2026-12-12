@@ -1,8 +1,11 @@
 # Secrets & local state
 .env
 .env.*
+!.env.example
+.mcp.json
 *.sqlite
 *.sqlite3
+*.sqlite3-*
 *.db
 *.db-wal
 *.db-shm

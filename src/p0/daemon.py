@@ -12,6 +12,7 @@ from p0.config import Config
 from p0.db import GroundDB
 from p0.ingestor import StreamIngestor
 from p0.planner import PlanDecision, plan_next_batch
+from p0.strategist import AdviceStore, Strategist, apply_guards, guarded_nodes_view
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ class ControlDaemon:
         self.client = client
         self.db = db
         self.ingestor = StreamIngestor(config, client, db)
+        self.advice = AdviceStore(db)
         self._stop = asyncio.Event()
 
     def stop(self) -> None:
@@ -62,7 +64,13 @@ class ControlDaemon:
         if telem is None:
             return PlanDecision("wait_telemetry", "No telemetry available yet", [], f"wait-{tick}")
 
-        decision = plan_next_batch(telem, macro, world_nodes)
+        # Strategist directives (if any) can only tighten: avoided shells look hazardous to the
+        # planner, and the guard strips launches/builds the gates forbid. The debris gate is
+        # always on, so a launch with no debris data or a hazardous destination holds on the pad.
+        directives = self.advice.active_directives(tick)
+        planner_nodes = guarded_nodes_view(world_nodes, directives, tick, telemetry=telem)
+        decision = plan_next_batch(telem, macro, planner_nodes)
+        decision = apply_guards(decision, telemetry=telem, nodes=planner_nodes, directives=directives, tick=tick)
         if not decision.actions:
             return decision
 
@@ -91,8 +99,8 @@ class ControlDaemon:
         logger.info("[LIVE] Queued %d actions (%s): %s", len(decision.actions), decision.phase, resp)
         return decision
 
-    async def run_forever(self, *, loop_interval_s: float = 4.0) -> None:
-        """Run WebSocket stream ingestor concurrently with the control loop."""
+    async def run_forever(self, *, loop_interval_s: float = 4.0, strategist: Strategist | None = None) -> None:
+        """Run WebSocket stream ingestor (and optionally the Claude strategist) alongside the control loop."""
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             try:
@@ -103,6 +111,7 @@ class ControlDaemon:
         # Drain retained HTTP packets before opening live WebSocket
         await asyncio.to_thread(self.ingestor.drain_http)
         ws_task = asyncio.create_task(self.ingestor.run_ws_forever())
+        strategist_task = asyncio.create_task(strategist.run_forever(self._stop)) if strategist else None
         try:
             while not self._stop.is_set():
                 try:
@@ -115,8 +124,11 @@ class ControlDaemon:
                     pass
         finally:
             self.stop()
-            ws_task.cancel()
-            try:
-                await ws_task
-            except asyncio.CancelledError:
-                pass
+            for task in (ws_task, strategist_task):
+                if task is None:
+                    continue
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
