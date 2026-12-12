@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import logging
 import sys
@@ -33,6 +34,7 @@ from p0.physics_twin import (
 )
 from p0.planner import plan_next_batch
 from p0.site_autonomy import ALL_SITE_PROGRAMS, SITE_FDIR_SOURCE
+from p0.strategist import Strategist
 from p0.vm_validator import validate_vm_source
 
 
@@ -151,6 +153,37 @@ def cmd_preflight(cfg: Config) -> int:
     return 0
 
 
+def cmd_strategist(cfg: Config, args: argparse.Namespace) -> int:
+    """Claude Fable 5.2 strategist: advisory and tighten-only; it never submits actions."""
+    db = GroundDB(cfg.db_path)
+    try:
+        with SpaceRaceClient(cfg) as client:
+            strategist = Strategist(client, db)
+            if args.log:
+                print(json.dumps(strategist.store.recent(args.log), indent=2, default=str))
+                return 0
+            if args.print_prompt:
+                telemetry, events = strategist.local_state()
+                if not telemetry:
+                    print("No telemetry in the ground DB yet; run `p0 run` (dry-run) first.", file=sys.stderr)
+                    return 1
+                failures = strategist.detect_failures(telemetry, events)
+                _, digest = strategist.build_review_digest(telemetry, events, failures)
+                print(json.dumps(strategist.advisor.request_params(digest, effort=args.effort), indent=2, default=str))
+                return 0
+            if args.once:
+                record = strategist.step(force_effort=args.effort)
+                if record is None:
+                    print("No review made: budget reached or no telemetry in the ground DB yet.", file=sys.stderr)
+                    return 1
+                print(json.dumps(record, indent=2, default=str))
+                return 0 if record.get("ok") else 1
+            asyncio.run(strategist.run_forever())
+            return 0
+    finally:
+        db.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     parser = argparse.ArgumentParser(prog="p0", description="p0 Space Race v18.3 Ground Segment")
@@ -161,6 +194,16 @@ def main(argv: list[str] | None = None) -> int:
     run_p = sub.add_parser("run", help="Run autonomous control daemon (dry-run by default)")
     run_p.add_argument("--live", action="store_true", help="Enable live action submission (default: dry-run)")
     run_p.add_argument("--interval", type=float, default=4.0, help="Control loop interval seconds")
+    run_p.add_argument(
+        "--strategist", action="store_true", help="Also run the Claude Fable 5.2 strategist in-process"
+    )
+    strat_p = sub.add_parser("strategist", help="Run the Claude Fable 5.2 strategist (advisory, tighten-only)")
+    strat_p.add_argument("--once", action="store_true", help="One review now, print it and exit (one billed call)")
+    strat_p.add_argument(
+        "--print-prompt", action="store_true", help="Print the exact request without calling Claude ($0)"
+    )
+    strat_p.add_argument("--log", type=int, metavar="N", help="Print the last N recorded reviews and exit")
+    strat_p.add_argument("--effort", choices=["low", "medium", "high"], default="low", help="Effort for --once")
     st_p = sub.add_parser("status", help="Serve read-only /status and /health JSON endpoint for judges/Azure")
     st_p.add_argument("--host", default="0.0.0.0", help="Bind host (default 0.0.0.0)")
     st_p.add_argument("--port", type=int, default=8080, help="Bind port (default 8080)")
@@ -183,6 +226,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "preflight":
         return cmd_preflight(cfg)
+    if args.cmd == "strategist":
+        return cmd_strategist(cfg, args)
 
     db = GroundDB(cfg.db_path)
     try:
@@ -193,7 +238,15 @@ def main(argv: list[str] | None = None) -> int:
                 asyncio.run(ing.run_ws_forever())
                 return 0
             daemon = ControlDaemon(cfg, client, db)
-            asyncio.run(daemon.run_forever(loop_interval_s=args.interval))
+            with contextlib.ExitStack() as stack:
+                strategist = None
+                if args.strategist:
+                    # Own DB connection and HTTP client, so its worker thread never shares the daemon's.
+                    strategist_db = GroundDB(cfg.db_path)
+                    stack.callback(strategist_db.close)
+                    strategist_client = stack.enter_context(SpaceRaceClient(cfg))
+                    strategist = Strategist(strategist_client, strategist_db)
+                asyncio.run(daemon.run_forever(loop_interval_s=args.interval, strategist=strategist))
             return 0
     finally:
         db.close()

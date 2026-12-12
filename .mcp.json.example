@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "spacerace": {
+      "type": "http",
+      "url": "https://space-race.durableintel.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${SPACERACE_API_TOKEN}"
+      }
+    }
+  }
+}
