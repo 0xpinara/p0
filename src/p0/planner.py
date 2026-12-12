@@ -156,15 +156,7 @@ def choose_next_payload_target(
 
     # Pick cleanest direct-reachable Earth orbital shell from live /v1/world debris data
     preferred_sat_node = _pick_cleanest_leo_shell(nodes, ("sso_polar", "leo_freeflyer", "leo_return"))
-    preferred_shipyard_node = _pick_cleanest_leo_shell(nodes, ("leo_freeflyer", "leo_return"))
-
-    # First 4 launches: scale dual-revenue hybrid sats (beamed_energy + orbital_compute on 1 launch!)
-    if deployed_power < 4 or (bp_sat < 0.75):
-        return "p0-hybrid-sat-v1", preferred_sat_node
-    # Bootstrap vacuum shipyard in cleanest LEO shell once recurring cashflow is running
-    if not deployed_shipyard:
-        return "p0-shipyard-boot-v1", preferred_shipyard_node
-    # Continue scaling hybrid sats (both beamed_energy + orbital_compute)
+    # Always scale dual-revenue hybrid sats (beamed_energy + orbital_compute on 1 launch!)
     return "p0-hybrid-sat-v1", preferred_sat_node
 
 
@@ -283,9 +275,12 @@ def plan_next_batch(
             ready_kit_id = str(kit.get("id") or kit.get("kit_id") or kit.get("label", ""))
             break
 
-    # Build missing lifter or packed kit if cash allows (always keep >= $800k safety reserve!)
+    # Build missing lifter or packed kit if cash allows AND before pre-5PM finish cutoff
+    import os
+    stop_build_tick = int(os.getenv("P0_STOP_BUILD_AFTER_TICK", "6400"))
+    can_expand = tick < stop_build_tick
     prep_actions: list[dict[str, Any]] = list(ops_actions)
-    if idle_lifter_id is None and cash > 1_100_000.0:
+    if can_expand and idle_lifter_id is None and cash > 1_100_000.0:
         prep_actions.append(
             {
                 "kind": "build_assembly",
@@ -295,7 +290,7 @@ def plan_next_batch(
                 "packed": False,
             }
         )
-    if ready_kit_id is None and cash > 1_000_000.0:
+    if can_expand and ready_kit_id is None and cash > 1_000_000.0:
         prep_actions.append(
             {
                 "kind": "build_assembly",
