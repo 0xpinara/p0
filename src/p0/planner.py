@@ -47,7 +47,7 @@ BLUEPRINT_SPECS: dict[str, dict[str, Any]] = {
 }
 
 STARTER_BP_ID = "bp_starter_lifter_mk1"
-SITE_FDIR_NAME = "p0-site-fdir-v1"
+SITE_FDIR_NAME = "p0-site-fdir-v2"
 ASCENT_PROG_NAME = "p0-ascent-v1"
 BOOSTER_PROG_NAME = "p0-booster-v1"
 

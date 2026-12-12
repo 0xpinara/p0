@@ -57,7 +57,7 @@ def _base_telemetry(*, setup_done: bool = False, fueled: bool = False, kit_ready
             "g4": {"name": "p0-reentry-v1"},
             "g5": {"name": "p0-docking-v1"},
         }
-        telem["site_autonomy_programs"] = {"e1": {"name": "p0-site-fdir-v1"}}
+        telem["site_autonomy_programs"] = {"e1": {"name": "p0-site-fdir-v2"}}
         for bp_name in BLUEPRINT_SPECS:
             telem["blueprints"][bp_name] = {"name": bp_name}
     return telem
