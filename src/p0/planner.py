@@ -11,13 +11,14 @@ from p0.astro import EARTH_SHELLS, solve_best_azimuth, stoichiometric_propellant
 from p0.flight_software import ALL_FLIGHT_PROGRAMS
 from p0.site_autonomy import ALL_SITE_PROGRAMS
 
-# Blueprints designed to fit Starter Lifter Mk-I (13.5 t cargo bay) and frame_orbital (8 slots)
+# Blueprints designed to fit Starter Lifter Mk-I (13.5 t cargo bay), frame_orbital (8 slots),
+# and stay Earth-buildable (vacuum_only=False: <=1 solar_power_transmitter or compute_cluster per sat).
 BLUEPRINT_SPECS: dict[str, dict[str, Any]] = {
-    "p0-power-sat-v1": {
+    "p0-power-sat-v2": {
         "frame": "frame_orbital",
         "modules": [
             "solar_power_transmitter",
-            "solar_power_transmitter",
+            "solar_array",
             "radiator",
             "comms_relay",
         ],
@@ -127,14 +128,14 @@ def choose_next_payload_target(
 
     # First 3 launches: scale beamed_energy in safest high-ROI shell
     if deployed_power < 3 or (bp_sat < 0.65 and bp_sat < oc_sat):
-        return "p0-power-sat-v1", preferred_sat_node
+        return "p0-power-sat-v2", preferred_sat_node
     # Bootstrap vacuum shipyard in leo_return once recurring cashflow is running
     if not deployed_shipyard:
         return "p0-shipyard-boot-v1", "leo_return"
     # Diversify into orbital_compute or more beamed_energy based on saturation
     if oc_sat < bp_sat:
         return "p0-compute-sat-v1", preferred_sat_node
-    return "p0-power-sat-v1", preferred_sat_node
+    return "p0-power-sat-v2", preferred_sat_node
 
 
 def plan_next_batch(
@@ -252,9 +253,9 @@ def plan_next_batch(
             ready_kit_id = str(kit.get("id") or kit.get("kit_id") or kit.get("label", ""))
             break
 
-    # Build missing lifter or packed kit if cash allows
+    # Build missing lifter or packed kit if cash allows (always keep >= $800k safety reserve!)
     prep_actions: list[dict[str, Any]] = list(ops_actions)
-    if idle_lifter_id is None and cash > 350_000.0:
+    if idle_lifter_id is None and cash > 1_100_000.0:
         prep_actions.append(
             {
                 "kind": "build_assembly",
@@ -264,7 +265,7 @@ def plan_next_batch(
                 "packed": False,
             }
         )
-    if ready_kit_id is None and cash > 300_000.0:
+    if ready_kit_id is None and cash > 1_000_000.0:
         prep_actions.append(
             {
                 "kind": "build_assembly",
