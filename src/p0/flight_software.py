@@ -30,8 +30,8 @@ def step(telem, mem):
 
     # Target minimum safe periapsis with margin
     if body_id == "earth":
-        min_peri = 165000.0
-        target_apo = max(target_alt, 225000.0)
+        min_peri = 148000.0
+        target_apo = max(target_alt, 220000.0)
         atm_top = 112000.0
     elif body_id == "mars":
         min_peri = 165000.0
@@ -46,8 +46,8 @@ def step(telem, mem):
         target_apo = target_alt
         atm_top = 0.0
 
-    # Clean SECO once safely in orbit
-    if peri >= min_peri and apo < 3.5 * target_alt and apo >= min_peri:
+    # Clean SECO once safely in orbit (never keep burning past min_peri!)
+    if peri >= min_peri and apo >= min_peri:
         return {"throttle": 0.0, "pitch_deg": 0.0}
 
     # Fairing jettison strictly above atmosphere while climbing
@@ -90,8 +90,8 @@ def step(telem, mem):
         else:
             pitch = 28.0
     else:
-        # Upper stage closed-loop apoapsis + circularization guidance
-        if apo < target_apo * 0.98:
+        # Upper stage closed-loop apoapsis + Hohmann apogee circularization
+        if apo < target_apo * 0.98 and mem.get("circ", 0) == 0:
             # Keep climbing safely above atmosphere while building horizontal speed
             if alt < 145000.0:
                 pitch = clamp(28.0 - 0.16 * (alt / 1000.0 - 65.0), 12.0, 32.0)
@@ -102,21 +102,25 @@ def step(telem, mem):
                 if vr < 60.0:
                     pitch = max(pitch, 14.0)
             else:
-                pitch = clamp(-0.06 * vr, -6.0, 12.0)
+                pitch = clamp(-0.05 * vr, -4.0, 10.0)
         else:
-            # Apoapsis reached: coast until close to apoapsis, then circularize
-            time_to_apo = vr / max(1.0, telem.get("local_g_ms2", 9.0))
-            if alt < target_apo - 28000.0 and vr > 30.0 and time_to_apo > 25.0 and peri < min_peri:
+            # True centrifugal-corrected time to apoapsis for exact Hohmann circularization
+            r_m = telem.get("r_m", 6371000.0 + alt)
+            g_eff = max(0.5, telem.get("local_g_ms2", 9.0) - (vt * vt) / max(1.0, r_m))
+            time_to_apo = vr / g_eff
+            if mem.get("circ", 0) == 0 and vr > 30.0 and time_to_apo > 32.0:
                 return {
                     "throttle": 0.0,
                     "pitch_deg": 0.0,
                     "fairing_jettison": jettison,
                 }
-            # Circularization burn: hold altitude near apoapsis and raise periapsis without overshooting apo
-            if apo > target_apo * 1.45 and vr > 0.0:
-                pitch = clamp(-0.18 * vr - 6.0, -25.0, 0.0)
+            mem["circ"] = 1
+            if vr < -15.0:
+                pitch = clamp(-0.15 * vr, 2.0, 18.0)
+            elif apo > target_apo * 1.45 and vr > 0.0:
+                pitch = clamp(-0.10 * vr - 2.0, -10.0, 0.0)
             else:
-                pitch = clamp(-0.10 * vr, -12.0, 18.0)
+                pitch = clamp(-0.08 * vr, -6.0, 12.0)
 
     # Throttle control: Max-Q protection + 13g axial load protection
     throttle = 1.0

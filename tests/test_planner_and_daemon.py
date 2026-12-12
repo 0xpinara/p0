@@ -88,13 +88,28 @@ def test_planner_progression_from_setup_to_sso_launch_and_weather_hold():
     assert d_scrub.phase == "weather_hold"
     assert d_scrub.actions == []
 
-    # Step 3: Ready on pad during CLEAR weather -> launches to sso_polar at az ~ 189.5 deg!
+    # Step 3: Ready on pad during CLEAR weather -> launches to sso_polar when clean
     d_launch = plan_next_batch(_base_telemetry(setup_done=True, fueled=True, kit_ready=True, weather="clear"), macro)
     assert d_launch.phase == "phase2_launch"
     launch = [a for a in d_launch.actions if a["kind"] == "launch_transit"][0]
     assert launch["destination_node"] == "sso_polar"
     assert 189.0 <= launch["launch_azimuth_deg"] <= 190.0
     assert launch["weather_override"] is False
+
+    # Step 4: When sso_polar is in active Kessler cascade -> routes safely to leo_return (az ~ 51.0 deg)!
+    kessler_nodes = {
+        "sso_polar": {"collision_risk_pct": 100.0, "orbital_debris_t": 84.3},
+        "leo_return": {"collision_risk_pct": 50.9, "orbital_debris_t": 2.99},
+    }
+    d_safe = plan_next_batch(
+        _base_telemetry(setup_done=True, fueled=True, kit_ready=True, weather="clear"),
+        macro,
+        kessler_nodes,
+    )
+    assert d_safe.phase == "phase2_launch"
+    safe_launch = [a for a in d_safe.actions if a["kind"] == "launch_transit"][0]
+    assert safe_launch["destination_node"] == "leo_return"
+    assert 50.5 <= safe_launch["launch_azimuth_deg"] <= 51.5
 
 
 def test_control_daemon_dry_run_never_posts_actions(tmp_path):

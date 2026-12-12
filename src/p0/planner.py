@@ -90,11 +90,20 @@ def _split_spot_buys(node_id: str, commodity: str, tonnes: float) -> list[dict[s
     return out
 
 
+def _is_kessler_hazardous(node_id: str, nodes: dict[str, Any] | None) -> bool:
+    """Return True if an orbital shell is in active Kessler cascade (avoid launching there)."""
+    if not nodes or node_id not in nodes:
+        return False
+    n = nodes[node_id]
+    return float(n.get("collision_risk_pct", 0.0)) >= 75.0 or float(n.get("orbital_debris_t", 0.0)) >= 20.0
+
+
 def choose_next_payload_target(
     telemetry: dict[str, Any],
     macro: dict[str, Any] | None = None,
+    nodes: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
-    """Select (blueprint_name, destination_node) maximizing ROI given live macro saturation."""
+    """Select (blueprint_name, destination_node) maximizing ROI while avoiding Kessler shells."""
     assemblies = telemetry.get("assemblies") or {}
     deployed_power = 0
     deployed_shipyard = False
@@ -113,21 +122,25 @@ def choose_next_payload_target(
     bp_sat = float(sectors.get("beamed_energy", {}).get("saturation_ratio", 0.2))
     oc_sat = float(sectors.get("orbital_compute", {}).get("saturation_ratio", 2.0))
 
-    # First 3 launches: scale beamed_energy in sso_polar (0.88 coupling, ~93% sun, low saturation)
+    # Pick cleanest direct-reachable Earth orbital shell (Starter Lifter Mk-I reaches LEO/SSO directly)
+    preferred_sat_node = "leo_return" if _is_kessler_hazardous("sso_polar", nodes) else "sso_polar"
+
+    # First 3 launches: scale beamed_energy in safest high-ROI shell
     if deployed_power < 3 or (bp_sat < 0.65 and bp_sat < oc_sat):
-        return "p0-power-sat-v1", "sso_polar"
+        return "p0-power-sat-v1", preferred_sat_node
     # Bootstrap vacuum shipyard in leo_return once recurring cashflow is running
     if not deployed_shipyard:
         return "p0-shipyard-boot-v1", "leo_return"
     # Diversify into orbital_compute or more beamed_energy based on saturation
     if oc_sat < bp_sat:
-        return "p0-compute-sat-v1", "sso_polar"
-    return "p0-power-sat-v1", "sso_polar"
+        return "p0-compute-sat-v1", preferred_sat_node
+    return "p0-power-sat-v1", preferred_sat_node
 
 
 def plan_next_batch(
     telemetry: dict[str, Any],
     macro: dict[str, Any] | None = None,
+    nodes: dict[str, Any] | None = None,
 ) -> PlanDecision:
     """Compute the next idempotent action batch from live telemetry and macro state."""
     tick = int(telemetry.get("tick", 0))
@@ -218,7 +231,7 @@ def plan_next_batch(
             )
 
     # Phase 1+: Prepare & launch next Starter Lifter Mk-I from home spaceport
-    target_bp, dest_node = choose_next_payload_target(telemetry, macro)
+    target_bp, dest_node = choose_next_payload_target(telemetry, macro, nodes)
     # Find idle lifter at home spaceport
     idle_lifter_id: str | None = None
     idle_lifter: dict[str, Any] | None = None
