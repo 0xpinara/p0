@@ -491,3 +491,43 @@ def test_same_launch_is_allowed_from_baja():
     view = guarded_nodes_view(FREEFLYER_ONLY_CLEAN, None, 2900, telemetry=telem)
     decision = apply_guards(plan_next_batch(telem, MACRO, view), telemetry=telem, nodes=view, directives=None, tick=2900)
     assert _launch(decision)["destination_node"] == "leo_freeflyer"
+
+
+# --------------------------------------------------------------------------- /status
+
+
+def test_status_payload_shows_latest_strategist_review(tmp_path):
+    from p0.status_server import build_status_payload
+
+    path = tmp_path / "s.sqlite3"
+    db = GroundDB(path)
+    assert build_status_payload(path)["strategist"] is None  # table appears once the strategist runs
+    store = AdviceStore(db)
+    hold = Directives(hold_launches=True, hold_reason="debris spike", issued_tick=10, expires_tick=90)
+    store.record(AdviceResult(ok=True, advice=GOOD_ADVICE, cost_usd=0.07), tick=10, trigger="routine", effort="low", directives=hold)
+    db.close()
+    summary = build_status_payload(path)["strategist"]
+    assert summary["reviews"] == 1 and summary["spend_usd"] == 0.07
+    assert summary["latest"]["assessment"] == GOOD_ADVICE["assessment"]
+    assert summary["latest"]["directives"]["hold_launches"] is True
+
+
+def test_stream_only_state_builds_a_digest_without_running_the_planner(tmp_path):
+    db = GroundDB(tmp_path / "p.sqlite3")
+    pulse = {
+        "seq": 5,
+        "tick": 3637,
+        "kind": "telemetry_pulse",
+        "data": {
+            "cash": 976_702.11,
+            "assemblies": [{"assembly_id": "asm-1", "node_id": "leo_freeflyer", "health": 0.99, "in_transit": False}],
+            "home_weather": {"clearance": "clear", "wind_shear_ms": 6.9},
+        },
+    }
+    db.upsert_packets(9, [pulse])
+    strategist = Strategist(FakeGame(tick=3637), db, advisor=FableAdvisor(client=FakeAnthropic([])))
+    telemetry, events = strategist.local_state()
+    tick, digest = strategist.build_review_digest(telemetry, events, [])
+    assert tick == 3637 and digest["planner_next"] is None
+    assert digest["assemblies"][0]["node_id"] == "leo_freeflyer"
+    db.close()

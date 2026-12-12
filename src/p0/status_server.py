@@ -9,6 +9,38 @@ from pathlib import Path
 from typing import Any
 
 
+def _strategist_summary(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    """Latest Claude Fable 5.2 strategist review and total spend (table exists once it has run)."""
+    try:
+        row = conn.execute(
+            "SELECT tick, trigger_reason, effort, model, ok, risk_level, advice_json, directives_json, error "
+            "FROM strategist_advice ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        reviews, spend = conn.execute("SELECT COUNT(*), COALESCE(SUM(cost_usd), 0) FROM strategist_advice").fetchone()
+    except sqlite3.OperationalError:
+        return None
+    if row is None:
+        return {"reviews": 0, "spend_usd": 0.0, "latest": None}
+    advice = json.loads(row["advice_json"]) if row["advice_json"] else {}
+    return {
+        "reviews": reviews,
+        "spend_usd": round(float(spend), 4),
+        "latest": {
+            "tick": row["tick"],
+            "trigger": str(row["trigger_reason"])[:200],
+            "effort": row["effort"],
+            "model": row["model"],
+            "ok": bool(row["ok"]),
+            "risk_level": row["risk_level"],
+            "assessment": advice.get("assessment"),
+            "diagnosis": advice.get("diagnosis"),
+            "recommendations": advice.get("recommendations"),
+            "directives": json.loads(row["directives_json"]) if row["directives_json"] else None,
+            "error": row["error"],
+        },
+    }
+
+
 def build_status_payload(db_path: Path) -> dict[str, Any]:
     """Read latest telemetry, cursor, eviction gaps, and recent actions from SQLite WAL."""
     if not db_path.exists():
@@ -29,6 +61,7 @@ def build_status_payload(db_path: Path) -> dict[str, Any]:
                 "SELECT idempotency_key, tick_submitted, status, dry_run, created_at FROM action_ledger ORDER BY created_at DESC LIMIT 15"
             ).fetchall()
         ]
+        strategist = _strategist_summary(conn)
     finally:
         conn.close()
 
@@ -75,6 +108,7 @@ def build_status_payload(db_path: Path) -> dict[str, Any]:
         },
         "telemetry": telem_summary,
         "recent_actions": recent_actions,
+        "strategist": strategist,
     }
 
 

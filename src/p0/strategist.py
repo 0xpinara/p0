@@ -978,7 +978,7 @@ class Strategist:
         directives = self.store.active_directives(tick)
 
         planner_next: dict[str, Any] | None = None
-        if telemetry.get("blueprints") is not None or telemetry.get("assemblies") is not None:
+        if isinstance(telemetry.get("assemblies"), dict) and isinstance(telemetry.get("blueprints"), dict):
             try:
                 view = guarded_nodes_view(nodes, directives, tick, telemetry=telemetry)
                 decision = plan_next_batch(telemetry, macro, view)

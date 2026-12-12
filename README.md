@@ -36,9 +36,10 @@ on the ground.
 | `src/p0/client.py` | HTTP client. Enforces the free DSN telemetry quota and refuses actions and paid test stands in dry-run. |
 | `src/p0/ingestor.py` | Drains the 32-tick HTTP stream, then follows the WebSocket stream with a resumable cursor and logs eviction gaps. |
 | `src/p0/db.py` | SQLite WAL store: stream packets, cursor, action ledger (idempotency keys), telemetry and catalog snapshots. |
-| `src/p0/planner.py` | Deterministic, macro-aware mission planner. Uploads software, registers blueprints, builds, fuels and launches, avoiding Kessler shells. |
+| `src/p0/planner.py` | Deterministic mission planner. Uploads software, registers blueprints, builds, fuels and launches dual-revenue hybrid satellites (beamed energy + orbital compute) to the cleanest shell, and stops expanding after a set tick. |
 | `src/p0/daemon.py` | Control loop: telemetry → planner → guard layer → idempotent dispatch. Dry-run unless started with `--live`. |
 | `src/p0/strategist.py` | Claude Fable 5.2 strategist, its decision log, and the guard layer. |
+| `src/p0/status_server.py` | Read-only `/status` and `/health` JSON: telemetry summary, stream cursor, recent ledger entries, latest strategist review. |
 | `src/p0/flight_software.py` | Five GNC programs for the server VM: ascent, booster landing, powered descent, reentry, docking. |
 | `src/p0/site_autonomy.py` | Site FDIR program: thermal and power management, conjunction evasion, cryo venting only on spent stages in orbit. |
 | `src/p0/physics_twin.py` | Local 0.5 s RK4 twin of the v18.3 physics, used to qualify flight software and run Monte Carlo sweeps. |
@@ -56,10 +57,16 @@ on the ground.
 - **Debris gate (always on).** The planner treats a shell with collision risk ≥ 50% or ≥ 5 t of debris as
   hazardous. The guard layer then holds any launch whose destination is hazardous, or whose debris data
   could not be fetched, instead of letting the planner fall back to a least-bad shell.
+- **Reachability gate (always on).** From each spaceport, the guard computes the upper-stage plane change
+  plus the raise from the 220 km parking orbit. Shells needing more than 900 m/s (the Starter Lifter's
+  worst-case margin with a full 13.5 t kit in the physics twin) are hidden from the planner, and any
+  launch to one is held. Example: a 12.95 t hybrid satellite to `leo_freeflyer` (28.5°) is fine from
+  Woomera or Baja (~31° latitude, ~520 m/s) but not from the Azores (37°, ~1,320 m/s).
 - **Weather.** Launches always send `weather_override: false`, so the server aborts safely on `scrub`.
 - **Propellant.** The site FDIR never vents cryogenic propellant on an Earth pad or in transit.
-- **Cash reserve.** The planner only builds while cash is above $1.0–1.1M, keeping an $800K safety reserve.
-  The strategist can raise the reserve, never lower it.
+- **Cash reserve and finish line.** The planner only builds while cash is above $1.0–1.1M and stops
+  building after `P0_STOP_BUILD_AFTER_TICK` (default 6400), so late cash is not spent on launches that
+  cannot pay back. The strategist can raise the reserve, never lower it.
 
 ## The Claude Fable 5.2 strategist
 
@@ -100,7 +107,8 @@ tokens (about $0.025), so a routine low-effort review costs roughly $0.04–0.09
 failure review a few times that.
 
 **Decision log.** `p0 strategist --log 20` prints recent reviews: trigger, effort, model that served the
-request, risk level, assessment, directives, cost and errors.
+request, risk level, assessment, directives, cost and errors. `/status` shows the latest review and the
+total spend.
 
 ## Quick start
 
@@ -122,10 +130,13 @@ uv run --env-file .env p0 strategist --print-prompt # the exact Claude request, 
 uv run --env-file .env p0 strategist --once         # one review now (one billed call)
 uv run --env-file .env p0 strategist --log 20       # decision log
 uv run --env-file .env p0 run --live --strategist   # live operations: submits actions
+uv run --env-file .env p0 status --port 8080        # read-only /status and /health JSON
 ```
 
-The strategist needs a ground DB with telemetry, so start `p0 run` (dry-run is enough) or `p0 ingest`
-first, or use `p0 run --strategist` to run both in one process.
+The strategist needs a ground DB with telemetry. Best: run it in the same process as the daemon
+(`p0 run --strategist`), which adds no telemetry pulls. Next to a daemon running elsewhere, use
+`p0 ingest` (stream only, no DSN cost) as its data source rather than a second `p0 run`: two daemons
+pulling telemetry with one token can exceed the free DSN quota.
 
 ### Configuration
 
@@ -139,6 +150,7 @@ first, or use `p0 run --strategist` to run both in one process.
 | `ANTHROPIC_MODEL` | `claude-fable-5-2` | Strategist model. |
 | `P0_STRATEGIST_BUDGET_USD` | `30` | Hard cap on the strategist's total Claude spend. |
 | `P0_STRATEGIST_INTERVAL_S` | `120` | Default routine review interval (60–900). |
+| `P0_STOP_BUILD_AFTER_TICK` | `6400` | Planner stops building new rockets and satellites after this tick. |
 
 ## Testing
 
@@ -168,8 +180,12 @@ Or copy `.mcp.json.example` to `.mcp.json`. It reads the token from `SPACERACE_A
 Telemetry responses include a team hash equal to the token. Do not paste raw telemetry into issues,
 screenshots or videos.
 
+## Strategy
+
+`STRATEGY.md` describes the current fleet plan: dual-revenue hybrid satellites in the cleanest
+reachable LEO shell, booster recovery on every launch, and a vacuum shipyard as the next phase.
+
 ## Roadmap
 
 - Durable workflow traces for each launch campaign, advancing only on verified stream packets.
-- Azure Container Apps deployment (always-on replica) with a read-only `/status` endpoint and JSON logs.
-- Route heavier kits (the ~12 t shipyard) to zero-plane-change shells from the Azores.
+- Azure Container Apps deployment (always-on replica) serving `p0 status`, with JSON logs.
