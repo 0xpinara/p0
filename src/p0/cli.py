@@ -161,10 +161,19 @@ def main(argv: list[str] | None = None) -> int:
     run_p = sub.add_parser("run", help="Run autonomous control daemon (dry-run by default)")
     run_p.add_argument("--live", action="store_true", help="Enable live action submission (default: dry-run)")
     run_p.add_argument("--interval", type=float, default=4.0, help="Control loop interval seconds")
+    st_p = sub.add_parser("status", help="Serve read-only /status and /health JSON endpoint for judges/Azure")
+    st_p.add_argument("--host", default="0.0.0.0", help="Bind host (default 0.0.0.0)")
+    st_p.add_argument("--port", type=int, default=8080, help="Bind port (default 8080)")
 
     args = parser.parse_args(argv)
     if args.cmd == "sim":
         return cmd_sim()
+    if args.cmd == "status":
+        from p0.status_server import run_status_server
+
+        cfg = Config.from_env(dry_run=True)
+        run_status_server(cfg.db_path, host=args.host, port=args.port)
+        return 0
 
     dry_run = True if args.cmd != "run" else (not args.live)
     cfg = Config.from_env(dry_run=dry_run)

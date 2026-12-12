@@ -146,5 +146,12 @@ def test_control_daemon_dry_run_never_posts_actions(tmp_path):
     assert decision.phase == "phase0_setup"
     assert posts["actions"] == 0  # strictly dry-run!
     assert db.has_action_key(decision.idempotency_key)
+
+    from p0.status_server import build_status_payload
+
+    status = build_status_payload(cfg.db_path)
+    assert status["ok"] is True
+    assert status["telemetry"]["tick"] == 2500
+    assert len(status["recent_actions"]) == 1
     client.close()
     db.close()
