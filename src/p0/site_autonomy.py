@@ -84,12 +84,13 @@ def step_site(telem, mem):
             heater_kw = min(heater_kw, 8.0)
 
     # 6. Cryogenics: NEVER exceed radiator margin (1 kW cryo adds 1.15 kW heat!)
-    # On small-radiator spent stages OFF-EARTH (never on Earth launch pads!), vent residual cryo
+    # Only vent small residual cryo (<40t) on off-Earth spent stages (never on fueled rockets/pads!)
     node_id = telem.get("node_id", "")
-    is_earth_pad = len(node_id) >= 6 and node_id[0:6] == "earth_"
+    total_cryo = f_lox + f_lh2 + f_lch4
+    is_earth_pad = (node_id == "earth_azores") or (node_id == "earth") or (total_cryo > 40.0)
     cryo_kw = 0.0
     vent = {}
-    if not is_earth_pad and heat_rej <= 25.0 and (f_lox > 0.01 or f_lh2 > 0.01 or f_lch4 > 0.01):
+    if (not is_earth_pad) and heat_rej <= 25.0 and total_cryo > 0.01:
         if f_lox > 0.01:
             vent["lox"] = f_lox
         if f_lh2 > 0.01:
