@@ -1,0 +1,19 @@
+# Secrets & local state
+.env
+.env.*
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+data/
+
+# Python / uv
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
