@@ -948,7 +948,10 @@ def simulate_atmospheric_reentry(
             thrust_n = 0.0
 
         cd_belly = 1.35 + 0.95 * (abs(aoa_cmd) / 30.0)
-        eff_area = a_s + (280.0 if chutes_deployed and mass_t <= chute_max_mass_t else 0.0)
+        chute_area = 0.0
+        if chutes_deployed and mass_t <= chute_max_mass_t:
+            chute_area = 280.0 if (alt_m < 3_000.0 and v_air < 95.0) else 18.0
+        eff_area = a_s + chute_area
         drag_n = 0.5 * rho * v_air * v_air * cd_belly * eff_area
         lift_vert = drag_n * hs.lift_to_drag * (aoa_cmd / 30.0) * math.cos(bank_rad) if not chutes_deployed else 0.0
 
