@@ -37,13 +37,14 @@ class ControlDaemon:
         macro = self.client.get_macro_market()
         world_nodes: dict[str, Any] | None = None
         try:
-            world = self.client.get_world()
+            world = self.client.get_catalog()
             raw_nodes = world.get("nodes")
             if isinstance(raw_nodes, dict):
                 world_nodes = raw_nodes
             elif isinstance(raw_nodes, list):
                 world_nodes = {n["id"]: n for n in raw_nodes if isinstance(n, dict) and "id" in n}
-        except Exception:
+        except Exception as exc:
+            logger.warning("Failed to fetch catalog nodes for debris gate: %s", exc)
             world_nodes = None
 
         # Pull full telemetry if free quota permits, otherwise fall back to compact or DB cache

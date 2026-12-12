@@ -92,9 +92,9 @@ def _split_spot_buys(node_id: str, commodity: str, tonnes: float) -> list[dict[s
 
 
 def _is_kessler_hazardous(node_id: str, nodes: dict[str, Any] | None) -> bool:
-    """Return True if an orbital shell is in active Kessler cascade (avoid launching there)."""
+    """Return True if an orbital shell is in active Kessler cascade (fail-safe: True when unknown)."""
     if not nodes or node_id not in nodes:
-        return False
+        return True
     n = nodes[node_id]
     return float(n.get("collision_risk_pct", 0.0)) >= 75.0 or float(n.get("orbital_debris_t", 0.0)) >= 20.0
 
