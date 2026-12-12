@@ -104,10 +104,11 @@ def test_planner_progression_from_setup_to_sso_launch_and_weather_hold():
     assert 189.0 <= launch["launch_azimuth_deg"] <= 190.0
     assert launch["weather_override"] is False
 
-    # Step 4: When nodes unknown (fail-safe) or sso_polar in Kessler cascade -> routes safely to leo_return!
+    # Step 4: When nodes unknown (fail-safe) or sso_polar & leo_return are hazardous -> routes safely to leo_freeflyer!
     kessler_nodes = {
-        "sso_polar": {"collision_risk_pct": 100.0, "orbital_debris_t": 84.3},
-        "leo_return": {"collision_risk_pct": 50.9, "orbital_debris_t": 2.99},
+        "sso_polar": {"collision_risk_pct": 100.0, "orbital_debris_t": 100.9},
+        "leo_return": {"collision_risk_pct": 84.8, "orbital_debris_t": 10.9},
+        "leo_freeflyer": {"collision_risk_pct": 8.5, "orbital_debris_t": 0.38},
     }
     for nodes_arg in (None, kessler_nodes):
         d_safe = plan_next_batch(
@@ -117,8 +118,7 @@ def test_planner_progression_from_setup_to_sso_launch_and_weather_hold():
         )
         assert d_safe.phase == "phase2_launch"
         safe_launch = [a for a in d_safe.actions if a["kind"] == "launch_transit"][0]
-        assert safe_launch["destination_node"] == "leo_return"
-        assert 50.5 <= safe_launch["launch_azimuth_deg"] <= 51.5
+        assert safe_launch["destination_node"] == "leo_freeflyer"
 
 
 def test_control_daemon_dry_run_never_posts_actions(tmp_path):

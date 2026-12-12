@@ -105,6 +105,9 @@ class SpaceRaceClient:
     def get_catalog(self) -> dict[str, Any]:
         return self._get_json("/v1/catalog")
 
+    def get_world(self) -> dict[str, Any]:
+        return self._get_json("/v1/world")
+
     def get_schema(self) -> dict[str, Any]:
         return self._get_json("/v1/schema")
 

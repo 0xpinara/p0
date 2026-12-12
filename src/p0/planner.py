@@ -92,11 +92,31 @@ def _split_spot_buys(node_id: str, commodity: str, tonnes: float) -> list[dict[s
 
 
 def _is_kessler_hazardous(node_id: str, nodes: dict[str, Any] | None) -> bool:
-    """Return True if an orbital shell is in active Kessler cascade (fail-safe: True when unknown)."""
+    """Return True if an orbital shell has elevated Kessler debris risk (fail-safe: True when unknown)."""
     if not nodes or node_id not in nodes:
         return True
     n = nodes[node_id]
-    return float(n.get("collision_risk_pct", 0.0)) >= 75.0 or float(n.get("orbital_debris_t", 0.0)) >= 20.0
+    return float(n.get("collision_risk_pct", 0.0)) >= 50.0 or float(n.get("orbital_debris_t", 0.0)) >= 5.0
+
+
+def _pick_cleanest_leo_shell(
+    nodes: dict[str, Any] | None,
+    preferred: tuple[str, ...] = ("sso_polar", "leo_freeflyer", "leo_return"),
+) -> str:
+    """Pick the highest-priority clean LEO shell; fail-safe to lowest-risk shell or leo_freeflyer."""
+    for cand in preferred:
+        if not _is_kessler_hazardous(cand, nodes):
+            return cand
+    if nodes:
+        ranked = [
+            (float(nodes[c].get("collision_risk_pct", 100.0)), float(nodes[c].get("orbital_debris_t", 999.0)), c)
+            for c in preferred
+            if c in nodes
+        ]
+        if ranked:
+            ranked.sort()
+            return ranked[0][2]
+    return "leo_freeflyer"
 
 
 def choose_next_payload_target(
@@ -123,15 +143,16 @@ def choose_next_payload_target(
     bp_sat = float(sectors.get("beamed_energy", {}).get("saturation_ratio", 0.2))
     oc_sat = float(sectors.get("orbital_compute", {}).get("saturation_ratio", 2.0))
 
-    # Pick cleanest direct-reachable Earth orbital shell (Starter Lifter Mk-I reaches LEO/SSO directly)
-    preferred_sat_node = "leo_return" if _is_kessler_hazardous("sso_polar", nodes) else "sso_polar"
+    # Pick cleanest direct-reachable Earth orbital shell from live /v1/world debris data
+    preferred_sat_node = _pick_cleanest_leo_shell(nodes, ("sso_polar", "leo_freeflyer", "leo_return"))
+    preferred_shipyard_node = _pick_cleanest_leo_shell(nodes, ("leo_freeflyer", "leo_return"))
 
     # First 3 launches: scale beamed_energy in safest high-ROI shell
     if deployed_power < 3 or (bp_sat < 0.65 and bp_sat < oc_sat):
         return "p0-power-sat-v2", preferred_sat_node
-    # Bootstrap vacuum shipyard in leo_return once recurring cashflow is running
+    # Bootstrap vacuum shipyard once recurring cashflow is running
     if not deployed_shipyard:
-        return "p0-shipyard-boot-v1", "leo_return"
+        return "p0-shipyard-boot-v1", preferred_shipyard_node
     # Diversify into orbital_compute or more beamed_energy based on saturation
     if oc_sat < bp_sat:
         return "p0-compute-sat-v1", preferred_sat_node
