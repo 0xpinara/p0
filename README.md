@@ -39,7 +39,9 @@ on the ground.
 | `src/p0/planner.py` | Deterministic mission planner. Uploads software, registers blueprints, builds, fuels and launches dual-revenue hybrid satellites (beamed energy + orbital compute) to the cleanest shell, and stops expanding after a set tick. |
 | `src/p0/daemon.py` | Control loop: telemetry → planner → guard layer → idempotent dispatch. Dry-run unless started with `--live`. |
 | `src/p0/strategist.py` | Claude Fable 5.2 strategist, its decision log, and the guard layer. |
-| `src/p0/status_server.py` | Read-only `/status` and `/health` JSON: telemetry summary, stream cursor, recent ledger entries, latest strategist review. |
+| `src/p0/status_server.py` | Read-only `/status` & `/health` JSON plus live `/dashboard` Mission Control HTML UI (telemetry, stream cursor, fleet health, recent actions, latest strategist review). |
+| `src/p0/mcp_server.py` | Team-owned read-only stdio MCP server (`p0 mcp`) over local SQLite WAL for `$0`-DSN agent queries over full match history. |
+| `Dockerfile` & `deploy/azure-deploy.sh` | Single-replica (`--min-replicas 1 --max-replicas 1`) Azure Container Apps deployment with Container Apps secrets and `/health` probe. |
 | `src/p0/flight_software.py` | Five GNC programs for the server VM: ascent, booster landing, powered descent, reentry, docking. |
 | `src/p0/site_autonomy.py` | Site FDIR program: thermal and power management, conjunction evasion, cryo venting only on spent stages in orbit. |
 | `src/p0/physics_twin.py` | Local 0.5 s RK4 twin of the v18.3 physics, used to qualify flight software and run Monte Carlo sweeps. |
@@ -130,7 +132,9 @@ uv run --env-file .env p0 strategist --print-prompt # the exact Claude request, 
 uv run --env-file .env p0 strategist --once         # one review now (one billed call)
 uv run --env-file .env p0 strategist --log 20       # decision log
 uv run --env-file .env p0 run --live --strategist   # live operations: submits actions
-uv run --env-file .env p0 status --port 8080        # read-only /status and /health JSON
+uv run --env-file .env p0 status --port 8080        # read-only /status, /health JSON + /dashboard HTML
+uv run p0 mcp                                       # read-only stdio MCP server over SQLite WAL ($0 DSN)
+uv run p0 porkchop                                  # local $0-cost J2000 Earth->Mars Lambert porkchop grid
 ```
 
 The strategist needs a ground DB with telemetry. Best: run it in the same process as the daemon
@@ -150,7 +154,7 @@ pulling telemetry with one token can exceed the free DSN quota.
 | `ANTHROPIC_MODEL` | `claude-fable-5-2` | Strategist model. |
 | `P0_STRATEGIST_BUDGET_USD` | `30` | Hard cap on the strategist's total Claude spend. |
 | `P0_STRATEGIST_INTERVAL_S` | `120` | Default routine review interval (60–900). |
-| `P0_STOP_BUILD_AFTER_TICK` | `6400` | Planner stops building new rockets and satellites after this tick. |
+| `P0_STOP_BUILD_AFTER_TICK` | `5600` | Planner stops building new rockets and satellites after this tick. |
 
 ## Testing
 
@@ -185,7 +189,10 @@ screenshots or videos.
 `STRATEGY.md` describes the current fleet plan: dual-revenue hybrid satellites in the cleanest
 reachable LEO shell, booster recovery on every launch, and a vacuum shipyard as the next phase.
 
-## Roadmap
+## Azure Container Apps deployment
 
-- Durable workflow traces for each launch campaign, advancing only on verified stream packets.
-- Azure Container Apps deployment (always-on replica) serving `p0 status`, with JSON logs.
+```bash
+SPACERACE_API_TOKEN=sr-... ANTHROPIC_API_KEY=sk-ant-... ./deploy/azure-deploy.sh
+```
+
+Builds `Dockerfile` in Azure Container Registry and deploys a single-replica (`--min-replicas 1 --max-replicas 1`) Azure Container App with tokens stored in Container Apps secrets and `/dashboard`, `/status`, and `/health` exposed on port `8080`.

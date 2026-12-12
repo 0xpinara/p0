@@ -208,10 +208,62 @@ def main(argv: list[str] | None = None) -> int:
     st_p.add_argument("--host", default="0.0.0.0", help="Bind host (default 0.0.0.0)")
     st_p.add_argument("--port", type=int, default=8080, help="Bind port (default 8080)")
     sub.add_parser("mcp", help="Run read-only stdio MCP server over local SQLite WAL ($0 DSN)")
+    sub.add_parser("porkchop", help="Run local $0-cost J2000 Earth->Mars Lambert porkchop Δv grid")
 
     args = parser.parse_args(argv)
     if args.cmd == "sim":
         return cmd_sim()
+    if args.cmd == "porkchop":
+        import math
+        from p0.astro import MU_EARTH, MU_SUN, kepler_state_km, oberth_dv_ms, solve_lambert_km
+
+        r_leo_km = 6371.0 + 220.0
+        best: dict[str, float] | None = None
+        samples = 0
+        for dep_day in range(0, 720, 30):
+            r1, v1_p = kepler_state_km(
+                a_km=149_597_870.7,
+                e=0.0167,
+                inc_deg=0.0,
+                lon_asc_node_deg=0.0,
+                arg_periapsis_deg=0.0,
+                mean_anomaly_0_deg=0.0,
+                period_hours=8766.0,
+                t_hours=dep_day * 24.0,
+                mu_km3_s2=MU_SUN,
+            )
+            for tof_days in range(150, 330, 15):
+                r2, v2_p = kepler_state_km(
+                    a_km=227_939_200.0,
+                    e=0.0934,
+                    inc_deg=1.85,
+                    lon_asc_node_deg=49.558,
+                    arg_periapsis_deg=286.5,
+                    mean_anomaly_0_deg=23.0,
+                    period_hours=16487.0,
+                    t_hours=(dep_day + tof_days) * 24.0,
+                    mu_km3_s2=MU_SUN,
+                )
+                try:
+                    v1_t, v2_t = solve_lambert_km(r1, r2, tof_days * 86400.0, MU_SUN)
+                except Exception:
+                    continue
+                samples += 1
+                v_inf_dep_ms = math.dist(v1_t, v1_p) * 1000.0
+                v_inf_arr_ms = math.dist(v2_t, v2_p) * 1000.0
+                dv_tmi = oberth_dv_ms(v_inf_dep_ms, r_leo_km, MU_EARTH)
+                cand = {
+                    "dep_day": dep_day,
+                    "tof_days": tof_days,
+                    "v_inf_dep_ms": round(v_inf_dep_ms, 1),
+                    "v_inf_arr_ms": round(v_inf_arr_ms, 1),
+                    "dv_tmi_leo_ms": round(dv_tmi, 1),
+                    "total_metric_ms": round(dv_tmi + v_inf_arr_ms, 1),
+                }
+                if best is None or cand["total_metric_ms"] < best["total_metric_ms"]:
+                    best = cand
+        print(json.dumps({"route": "earth_to_mars_j2000", "grid_evaluated": samples, "best_window": best}, indent=2))
+        return 0
     if args.cmd == "status":
         from p0.status_server import run_status_server
 

@@ -6,6 +6,14 @@
       "headers": {
         "Authorization": "Bearer ${SPACERACE_API_TOKEN}"
       }
+    },
+    "p0-ground-db": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["run", "p0", "mcp"],
+      "env": {
+        "P0_DB_PATH": "${P0_DB_PATH:-data/p0_ground.sqlite3}"
+      }
     }
   }
 }
