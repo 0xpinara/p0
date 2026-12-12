@@ -276,8 +276,9 @@ def plan_next_batch(
             break
 
     # Build missing lifter or packed kit if cash allows AND before pre-5PM finish cutoff
+    # At 181%/718% macro saturation, stop building at tick 5600 (~105m before 5 PM) so every sat earns >2x NEV payback
     import os
-    stop_build_tick = int(os.getenv("P0_STOP_BUILD_AFTER_TICK", "6400"))
+    stop_build_tick = int(os.getenv("P0_STOP_BUILD_AFTER_TICK", "5600"))
     can_expand = tick < stop_build_tick
     prep_actions: list[dict[str, Any]] = list(ops_actions)
     if can_expand and idle_lifter_id is None and cash > 1_100_000.0:
