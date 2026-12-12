@@ -20,7 +20,7 @@ az acr build --registry "$ACR_NAME" --image p0-ground-segment:latest .
 az containerapp env create --name "$ENV_NAME" --resource-group "$RG" --location "$LOC" -o none
 
 SECRETS="spacerace-token=${SPACERACE_API_TOKEN}"
-ENV_VARS="SPACERACE_API_TOKEN=secretref:spacerace-token P0_DB_PATH=/data/p0_ground.sqlite3 P0_STOP_BUILD_AFTER_TICK=6200"
+ENV_VARS="SPACERACE_API_TOKEN=secretref:spacerace-token P0_DB_PATH=/data/p0_ground.sqlite3 P0_DRY_RUN=true"
 if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
   SECRETS="${SECRETS} anthropic-key=${ANTHROPIC_API_KEY}"
   ENV_VARS="${ENV_VARS} ANTHROPIC_API_KEY=secretref:anthropic-key"
