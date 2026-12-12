@@ -541,6 +541,25 @@ def nodes_from_world(world: dict[str, Any] | None) -> dict[str, Any] | None:
     return None
 
 
+def with_home_spaceport(telemetry: dict[str, Any], who: dict[str, Any], world: dict[str, Any] | None) -> dict[str, Any]:
+    """Fill in the home spaceport (latitude, azimuth corridor) when telemetry lacks it.
+
+    Stream pulses carry only home_spaceport_id, so without this every
+    insertion_dv_ms is unknown. whoami and /v1/world are free and both list the
+    spaceport. Returns a copy; the input is never mutated.
+    """
+    if isinstance(telemetry.get("home_spaceport"), dict):
+        return telemetry
+    home = who.get("home_spaceport") if isinstance(who.get("home_spaceport"), dict) else None
+    if home is None:
+        home_id = telemetry.get("home_spaceport_id") or who.get("home_spaceport_id")
+        for port in (world or {}).get("earth_spaceports") or []:
+            if isinstance(port, dict) and home_id and port.get("id") == home_id:
+                home = port
+                break
+    return telemetry if home is None else dict(telemetry, home_spaceport=home)
+
+
 def summarize_decision(decision: PlanDecision) -> dict[str, Any]:
     keep = ("kind", "destination_node", "blueprint_id", "commodity", "delta_tonnes", "assembly_id", "launch_azimuth_deg")
     return {
@@ -615,7 +634,7 @@ def build_digest(
                 "orbital_debris_t": _num(node.get("orbital_debris_t")),
                 "hazardous": _is_kessler_hazardous(node_id, nodes),
                 "insertion_dv_ms": round(need) if need is not None else None,
-                "reachable": need is None or need <= MAX_INSERTION_DV_MS,
+                "reachable": need <= MAX_INSERTION_DV_MS if need is not None else None,
             }
 
     home = telemetry.get("home_spaceport") or who.get("home_spaceport") or {}
@@ -642,9 +661,37 @@ def build_digest(
             }
         )
 
-    kits = [
-        {"id": kit_id, "node_id": kit.get("node_id"), "blueprint_id": kit.get("blueprint_id"), "mass_t": _num(kit.get("mass_t"))}
-        for kit_id, kit in _items(telemetry.get("payload_kits"))[:10]
+    # Stream pulses omit kits, flights, action results and events. Report those as
+    # unknown (None) rather than empty, so the model does not read a gap as a loss.
+    has_kits = "payload_kits" in telemetry
+    has_results = "recent_action_results" in company or "recent_action_results" in telemetry
+    has_flights = "recent_flights" in telemetry or "recent_flights" in company
+    has_events = "private_events" in company
+    kits = (
+        [
+            {"id": kit_id, "node_id": kit.get("node_id"), "blueprint_id": kit.get("blueprint_id"), "mass_t": _num(kit.get("mass_t"))}
+            for kit_id, kit in _items(telemetry.get("payload_kits"))[:10]
+        ]
+        if has_kits
+        else None
+    )
+    if "transits" in telemetry or "transits" in company:
+        transits_in_flight: int | None = len(telemetry.get("transits") or company.get("transits") or [])
+    elif _num(telemetry.get("in_transit_count")) is not None:
+        transits_in_flight = int(_num(telemetry.get("in_transit_count")) or 0)
+    else:
+        transits_in_flight = None
+    data_gaps = [
+        name
+        for name, known in (
+            ("payload_kits", has_kits),
+            ("transits_in_flight", transits_in_flight is not None),
+            ("planner_next", planner_next is not None),
+            ("recent_action_results", has_results),
+            ("recent_flights", has_flights),
+            ("recent_events", has_events),
+        )
+        if not known
     ]
 
     digest = {
@@ -677,11 +724,20 @@ def build_digest(
         else {},
         "assemblies": assemblies,
         "payload_kits": kits,
-        "transits_in_flight": len(telemetry.get("transits") or company.get("transits") or []),
+        "transits_in_flight": transits_in_flight,
         "planner_next": planner_next,
-        "recent_action_results": _trim(company.get("recent_action_results") or telemetry.get("recent_action_results") or []),
-        "recent_flights": _trim(telemetry.get("recent_flights") or company.get("recent_flights") or [], max_list=5),
-        "recent_events": _trim(company.get("private_events") or [], max_list=8),
+        "recent_action_results": _trim(company.get("recent_action_results") or telemetry.get("recent_action_results") or [])
+        if has_results
+        else None,
+        "recent_flights": _trim(telemetry.get("recent_flights") or company.get("recent_flights") or [], max_list=5)
+        if has_flights
+        else None,
+        "recent_events": _trim(company.get("private_events") or [], max_list=8) if has_events else None,
+        "data_gaps": data_gaps or None,
+        "data_gaps_note": "Not observed in this digest (stream-only telemetry): treat these fields as unknown, "
+        "not as empty or as a failure."
+        if data_gaps
+        else None,
         "recent_stream_packets": _trim([{"kind": p.get("kind"), "tick": p.get("tick"), "data": p.get("data")} for p in events], max_list=8),
         "new_failure_signals": failures[:10],
         "active_directives": directives.to_dict() if directives is not None and directives.constrains else None,
@@ -974,6 +1030,7 @@ class Strategist:
         leaderboard = self._public("get_leaderboard")
         world = self._public("get_world")
         nodes = nodes_from_world(world)
+        telemetry = with_home_spaceport(telemetry, who, world)
         tick = int(who.get("tick") or telemetry.get("tick") or 0)
         directives = self.store.active_directives(tick)
 

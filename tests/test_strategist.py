@@ -531,3 +531,95 @@ def test_stream_only_state_builds_a_digest_without_running_the_planner(tmp_path)
     assert tick == 3637 and digest["planner_next"] is None
     assert digest["assemblies"][0]["node_id"] == "leo_freeflyer"
     db.close()
+
+
+WOOMERA = {"id": "earth_woomera", "lat_deg": -30.955, "min_azimuth_deg": -15.0, "max_azimuth_deg": 185.0}
+
+
+class StreamGame(FakeGame):
+    """Live-shaped public data: whoami and /v1/world describe the spaceport; the pulse only names it."""
+
+    def __init__(self, *, who_has_port: bool, **kwargs):
+        super().__init__(**kwargs)
+        self.who_has_port = who_has_port
+
+    def whoami(self):
+        who = dict(super().whoami(), home_spaceport_id="earth_woomera")
+        if self.who_has_port:
+            who["home_spaceport"] = dict(WOOMERA, weather={"clearance": "clear"})
+        return who
+
+    def get_world(self):
+        kourou = {"id": "earth_kourou", "lat_deg": 5.236, "min_azimuth_deg": 30.0, "max_azimuth_deg": 120.0}
+        return dict(super().get_world(), earth_spaceports=[kourou, WOOMERA])
+
+
+def _stream_digest(tmp_path, *, who_has_port: bool):
+    db = GroundDB(tmp_path / "s.sqlite3")
+    pulse = {
+        "seq": 7,
+        "tick": 4234,
+        "kind": "telemetry_pulse",
+        "data": {
+            "cash": 825_000.0,
+            "home_spaceport_id": "earth_woomera",
+            "in_transit_count": 1,
+            "assemblies": [{"assembly_id": "asm-1", "node_id": "leo_freeflyer", "health": 0.99, "in_transit": False}],
+            "home_weather": {"clearance": "clear", "wind_shear_ms": 6.9},
+        },
+    }
+    db.upsert_packets(9, [pulse])
+    nodes = dict(CLEAN_NODES, geo_ring={"collision_risk_pct": 4.9, "orbital_debris_t": 1.1})
+    strategist = Strategist(
+        StreamGame(who_has_port=who_has_port, tick=4234, nodes=nodes), db, advisor=FableAdvisor(client=FakeAnthropic([]))
+    )
+    telemetry, events = strategist.local_state()
+    _, digest = strategist.build_review_digest(telemetry, events, [])
+    db.close()
+    return telemetry, digest
+
+
+def _assert_reachability_known(digest):
+    freeflyer, geo = digest["shells"]["leo_freeflyer"], digest["shells"]["geo_ring"]
+    assert 400 < freeflyer["insertion_dv_ms"] < 900 and freeflyer["reachable"] is True
+    assert geo["insertion_dv_ms"] > 900 and geo["reachable"] is False
+    assert digest["home_spaceport"]["id"] == "earth_woomera"
+
+
+def test_stream_only_digest_takes_the_spaceport_from_whoami(tmp_path):
+    telemetry, digest = _stream_digest(tmp_path, who_has_port=True)
+    _assert_reachability_known(digest)
+    assert "home_spaceport" not in telemetry  # the DB-derived state is not mutated
+
+
+def test_stream_only_digest_falls_back_to_world_spaceports(tmp_path):
+    _, digest = _stream_digest(tmp_path, who_has_port=False)
+    _assert_reachability_known(digest)
+
+
+def test_stream_only_digest_marks_unobserved_fields_unknown_not_empty(tmp_path):
+    _, digest = _stream_digest(tmp_path, who_has_port=True)
+    assert digest["payload_kits"] is None and digest["recent_flights"] is None
+    assert digest["recent_action_results"] is None and digest["recent_events"] is None
+    assert digest["transits_in_flight"] == 1
+    assert {"payload_kits", "planner_next", "recent_flights", "recent_action_results"} <= set(digest["data_gaps"])
+    assert "transits_in_flight" not in digest["data_gaps"] and digest["data_gaps_note"]
+
+
+def test_full_telemetry_digest_reports_no_gaps_for_observed_fields():
+    telem = dict(_telemetry(), payload_kits={}, recent_flights=[], transits=[])
+    digest = build_digest(
+        tick=2900,
+        telemetry=telem,
+        who={},
+        leaderboard={},
+        macro=MACRO,
+        nodes=CLEAN_NODES,
+        events=[],
+        planner_next={"phase": "idle"},
+        directives=None,
+        previous_assessment=None,
+        failures=[],
+    )
+    assert digest["payload_kits"] == [] and digest["transits_in_flight"] == 0 and digest["recent_flights"] == []
+    assert "payload_kits" not in (digest["data_gaps"] or []) and "planner_next" not in (digest["data_gaps"] or [])
